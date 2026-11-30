@@ -24,6 +24,7 @@ export const pomoCfg = (s = {}) => ({
   every: s.pomoEvery || 4,
   auto: !!s.pomoAuto,
   sound: s.pomoSound !== false,
+  ring: s.pomoRing || 20, // seconds the end signal keeps ringing (until a click or a key)
   telegram: !!s.pomoTelegram,
 });
 
@@ -108,44 +109,45 @@ export function unlockAudio() {
 }
 
 const NOTES = [0, 0.35, 0.7, 1.4, 1.75, 2.1];
+const ROUND = 3; // the melody takes ~2.4 s and repeats every 3 s
 
-// Puts the chime on the audio clock `delay` seconds from now. The audio clock runs in
-// its own thread, so a sound scheduled in advance plays on time even in a background
-// tab, where the page's own timers can be held back by a minute or more.
+let ringSec = 20;
+// How long the end signal rings; it stops earlier on any click or key press.
+// Returns true when the value changed (a chime booked earlier has the old length).
+export function setRingSeconds(sec) {
+  const v = Math.max(1, Number(sec) || 20);
+  if (v === ringSec) return false;
+  ringSec = v;
+  return true;
+}
+
+// Puts the chime on the audio clock `delay` seconds from now, repeated for ringSec.
+// The audio clock runs in its own thread, so a sound scheduled in advance plays on time
+// even in a background tab, where the page's own timers can be held back by a minute or more.
 function playAt(delay) {
   const ctx = audio;
   const t0 = ctx.currentTime + Math.max(0, delay);
-  return NOTES.map((t, i) => {
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.frequency.value = i % 3 === 2 ? 1175 : 880;
-    g.gain.setValueAtTime(0.0001, ctx.currentTime);
-    g.gain.setValueAtTime(0.3, t0 + t);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + t + 0.3);
-    o.connect(g).connect(ctx.destination);
-    o.start(t0 + t);
-    o.stop(t0 + t + 0.3);
-    return o;
-  });
+  const rounds = Math.max(1, Math.ceil(ringSec / ROUND));
+  const nodes = [];
+  for (let r = 0; r < rounds; r++)
+    NOTES.forEach((n, i) => {
+      const t = t0 + r * ROUND + n;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = i % 3 === 2 ? 1175 : 880;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.setValueAtTime(0.3, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.3);
+      nodes.push(o);
+    });
+  return nodes;
 }
 
-export function chime() {
-  try {
-    unlockAudio();
-    playAt(0);
-  } catch (e) {
-    /* ignore */
-  }
-  navigator.vibrate?.([300, 150, 300]);
-}
-
-// One chime booked ahead for the end of the running period.
-let booked = null; // { endAt, nodes }
-let bookSeq = 0;
-export function cancelChime() {
-  bookSeq++;
-  if (!booked) return;
-  booked.nodes.forEach((o) => {
+const silence = (nodes) =>
+  nodes.forEach((o) => {
     try {
       o.disconnect();
     } catch (e) {
@@ -157,7 +159,44 @@ export function cancelChime() {
       /* ignore */
     }
   });
+
+// nodes of a signal that is ringing now (played directly or a booked one whose end came)
+let ringing = [];
+
+export function chime() {
+  stopRinging();
+  try {
+    unlockAudio();
+    ringing = playAt(0);
+  } catch (e) {
+    /* ignore */
+  }
+  const buzz = [];
+  for (let r = 0; r < Math.min(10, Math.ceil(ringSec / ROUND)); r++) buzz.push(300, 150, 300, 2250);
+  navigator.vibrate?.(buzz);
+}
+
+// One chime booked ahead for the end of the running period.
+let booked = null; // { endAt, nodes }
+let bookSeq = 0;
+export function cancelChime() {
+  bookSeq++;
+  if (!booked) return;
+  // a signal that is already ringing keeps ringing (e.g. the next period auto-started)
+  if (booked.endAt <= Date.now()) ringing = ringing.concat(booked.nodes);
+  else silence(booked.nodes);
   booked = null;
+}
+
+// Stops the end signal that is ringing now; a chime booked for a later end stays.
+export function stopRinging() {
+  silence(ringing);
+  ringing = [];
+  if (booked && booked.endAt <= Date.now()) {
+    silence(booked.nodes);
+    booked = { ...booked, nodes: [] };
+  }
+  navigator.vibrate?.(0);
 }
 
 export function scheduleChime(endAt) {
@@ -226,6 +265,7 @@ export function systemNotify(title, body) {
     // requireInteraction keeps it on screen (macOS hides plain banners in seconds)
     const n = new Notification(title, { body, icon: './icon.png', tag: 'planner-pomo', renotify: true, requireInteraction: true });
     n.onclick = () => {
+      stopRinging();
       window.focus();
       n.close();
     };

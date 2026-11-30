@@ -22,6 +22,8 @@ import {
   readStoredPomo,
   scheduleChime,
   setPomo,
+  setRingSeconds,
+  stopRinging,
   systemNotify,
   unlockAudio,
   useMini,
@@ -64,12 +66,14 @@ export function PomoRunner() {
     const { cfg, ui, addPomo } = ref.current;
     const r = advance(s, cfg);
     if (!r) return;
+    // checked before the next period starts: starting it books a new chime
+    const rang = chimeBooked(s.endAt);
     setPomo(r.next);
     if (r.done === 'work') addPomo({ minutes: r.minutes, kind: 'pomo' });
     const { title, body } = doneText(r.done, r.next.phase);
     ui.toast(`${title}. ${body}`);
     // the chime booked ahead on the audio clock has already rung on time
-    if (cfg.sound && !chimeBooked(s.endAt)) chime();
+    if (cfg.sound && !rang) chime();
     if (!isNative) systemNotify(title, body);
   }, []);
 
@@ -83,9 +87,19 @@ export function PomoRunner() {
   // the chime is booked on the audio clock as soon as the period starts, so it rings
   // on time even when the browser holds back everything else in a background tab
   useEffect(() => {
+    if (setRingSeconds(cfg.ring)) cancelChime();
     if (!isNative && st.running && cfg.sound) scheduleChime(st.endAt);
     else cancelChime();
-  }, [st.running, st.endAt, cfg.sound]);
+  }, [st.running, st.endAt, cfg.sound, cfg.ring]);
+
+  // the end signal rings for a while; any click or key press (here or in the mini
+  // window) means it was noticed and stops it
+  useEffect(() => {
+    const targets = [window, win].filter(Boolean);
+    const evs = ['pointerdown', 'keydown', 'touchstart'];
+    targets.forEach((t) => evs.forEach((e) => t.addEventListener(e, stopRinging, true)));
+    return () => targets.forEach((t) => evs.forEach((e) => t.removeEventListener(e, stopRinging, true)));
+  }, [win]);
 
   // safety net: regular check, plus whenever the tab or the window comes back
   useEffect(() => {

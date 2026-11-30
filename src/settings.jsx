@@ -316,6 +316,15 @@ function Pomo() {
       <div style={{ height: 10 }} />
       <Check on={!!st.pomoAuto} onClick={() => setSettings({ pomoAuto: !st.pomoAuto })} label="Автоматически начинать следующий период" />
       <Check on={st.pomoSound !== false} onClick={() => setSettings({ pomoSound: st.pomoSound === false })} label="Звуковое оповещение об окончании периода" />
+      {st.pomoSound !== false && (
+        <Select
+          label="Длительность сигнала"
+          sub="Сигнал замолкает раньше при любом нажатии в приложении"
+          value={st.pomoRing || 20}
+          options={[[3, '3 секунды'], [10, '10 секунд'], [20, '20 секунд'], [30, '30 секунд'], [60, '1 минута']]}
+          onChange={(v) => setSettings({ pomoRing: Number(v) })}
+        />
+      )}
       {getCfg()?.kind === 'server' && (
         <Check on={!!st.pomoTelegram} onClick={() => setSettings({ pomoTelegram: !st.pomoTelegram })} label="Дублировать окончание в Telegram" />
       )}
