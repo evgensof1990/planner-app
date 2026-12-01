@@ -224,3 +224,19 @@ test('a repeating task marked done both in Telegram and in a phone that had not 
   bot.complete(open[0].id);
   assert.equal(store.data.tasks.find((x) => !x.done).id, repeatCopyId({ id: 'pill' }, addDays(day, 2)));
 });
+
+test('two series of one repeating task (left by an older version) collapse into one when both are marked done', async () => {
+  const { store, bot } = await bound();
+  const day = todayKey();
+  const base = { title: 'Выпить Бринтеликс', date: day, time: '09:50', repeat: 'daily', remind: 0, done: false };
+  store.mutate((n) => n.tasks.push({ ...base, id: 'a' }, { ...base, id: 'b' }));
+  bot.complete('a');
+  bot.complete('b');
+  const open = store.data.tasks.filter((x) => !x.done && !x.deleted);
+  assert.equal(open.length, 1);
+  assert.deepEqual([open[0].date, open[0].repeat], [addDays(day, 1), 'daily']);
+  // a task with the same title but another time is a different task and keeps its own copy
+  store.mutate((n) => n.tasks.push({ ...base, id: 'c', time: '21:00' }));
+  bot.complete('c');
+  assert.equal(store.data.tasks.filter((x) => !x.done && !x.deleted).length, 2);
+});
