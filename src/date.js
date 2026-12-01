@@ -83,6 +83,15 @@ export const REPEATS = [
 // Id of the copy a repeating task leaves on its next date. It is the same on every device and in the bot,
 // so a task marked done twice (in the app and in Telegram, or on two phones before they synced) leaves one copy.
 export const repeatCopyId = (t, next) => `${t.series || t.id}-${next}`;
+// The next date of a repeating task already has its copy: the same id, or a task of another series with the
+// same title, repeat and time on that date. The second check lets two series of one task (made by older
+// versions with random ids) collapse into one the next time both are marked done.
+export const hasRepeatCopy = (tasks, t, next) =>
+  tasks.some(
+    (x) =>
+      x.id === repeatCopyId(t, next) ||
+      (!x.deleted && !x.parentId && x.id !== t.id && x.date === next && x.repeat === t.repeat && x.title === t.title && (x.time || null) === (t.time || null))
+  );
 export function nextRepeat(k, repeat) {
   const d = parseKey(k);
   if (repeat === 'daily') return addDays(k, 1);
